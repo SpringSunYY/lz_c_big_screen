@@ -12,12 +12,16 @@
       <BorderBox1>
         <BarAutoCarouselCharts/>
       </BorderBox1>
+      <div class="charts-demo">
+        <WordCloudCharts/>
+      </div>
     </div>
   </div>
 </template>
 <script setup>
 import {BorderBox1} from '@kjgl77/datav-vue3'
 import BarAutoCarouselCharts from "@/components/BarAutoCarouselCharts.vue";
+import WordCloudCharts from "@/components/WordCloudCharts.vue";
 </script>
 
 
