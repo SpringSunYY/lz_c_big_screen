@@ -9,16 +9,27 @@
       <el-button type="danger">Danger</el-button>
     </div>
     <div class="charts-demo">
-      <BarAutoCarouselCharts/>
+      <BorderBox1>
+        <BarAutoCarouselCharts/>
+      </BorderBox1>
     </div>
   </div>
 </template>
 <script setup>
-
+import {BorderBox1} from '@kjgl77/datav-vue3'
 import BarAutoCarouselCharts from "@/components/BarAutoCarouselCharts.vue";
 </script>
 
 
-<style scoped>
+<style scoped lang="scss">
+.app {
+  background: #1a1a1a;
+  min-height: 100vh;
+  width: 100%;
 
+  .charts-demo {
+    height: 35vh;
+
+  }
+}
 </style>
