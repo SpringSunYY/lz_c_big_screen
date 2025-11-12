@@ -280,7 +280,6 @@ watch(
 
 <style scoped>
 .china-map-chart {
-  padding: 10px;
   box-sizing: border-box;
   min-height: 500px;
 }
