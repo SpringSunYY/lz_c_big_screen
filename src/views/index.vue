@@ -33,15 +33,15 @@
         <div class="charts-center">
           <PieLineCharts/>
         </div>
-        <div class="charts-bottom">
+        <BorderBox12 class="charts-bottom">
           <BarAxisRankingCharts/>
-        </div>
+        </BorderBox12>
       </el-col>
     </el-row>
   </div>
 </template>
 <script setup>
-import {BorderBox1, BorderBox4, BorderBox7, BorderBox2, Decoration5} from '@kjgl77/datav-vue3'
+import {BorderBox1, BorderBox4, BorderBox12, BorderBox2, Decoration5} from '@kjgl77/datav-vue3'
 import BarAutoCarouselCharts from "@/components/BarAutoCarouselCharts.vue";
 import WordCloudCharts from "@/components/WordCloudCharts.vue";
 import Map from "@/components/Map/Map.vue";
@@ -69,7 +69,9 @@ const lineZoomData = {
 
 <style scoped lang="scss">
 .app-container {
-  background: #1a1a1a;
+  background-image: url("src/assets/bg.png");
+  background-repeat: no-repeat;
+  background-size: cover;
   min-height: 100vh;
   width: 100vw;
 
