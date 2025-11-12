@@ -2,7 +2,7 @@
   <div :class="className" :style="{ height, width }" ref="chartRef"/>
 </template>
 
-<script setup lang="ts">
+<script setup>
 import {ref, onMounted, onBeforeUnmount, watch, nextTick} from 'vue'
 import * as echarts from 'echarts'
 
@@ -21,17 +21,14 @@ const props = defineProps({
       ]
     })
   },
-  // 默认颜色数组，会按顺序自动分配给数据系列
   defaultColor: {
     type: Array,
     default: () => ['#FA9D47', '#0496FF', '#00FBFF', '#4BFFFC', '#816d85', '#FFB74A']
   },
-  // 图例位置
   legendPosition: {
     type: Object,
     default: () => ({top: 'center', right: 10})
   },
-  // 雷达图中心位置和半径
   radarCenter: {
     type: Array,
     default: () => ['50%', '50%']
@@ -43,18 +40,21 @@ const props = defineProps({
   chartName: {type: String, default: '车辆雷达图'},
 })
 
-const chart = ref<echarts.EChartsType | null>(null)
-const chartRef = ref<HTMLDivElement | null>(null)
+const chart = ref(null)
+const chartRef = ref(null)
+let resizeObserver = null
+
+// 用于存储 buildSeries 的结果，以便在 tooltip formatter 中访问
+const currentBuildResult = ref(null)
 
 // 检查数组中所有值是否都为0
-const allValuesAreZero = (values: number[]): boolean => {
+const allValuesAreZero = (values) => {
   return values.every(v => Number(v) === 0)
 }
 
 // 构建 series
-const buildSeries = (indicators: string[], datas: any[]) => {
-  // 过滤出有效的指标索引（至少有一个系列在该位置不为0）
-  const validIndicatorIndexes: number[] = []
+const buildSeries = (indicators, datas) => {
+  const validIndicatorIndexes = []
   indicators.forEach((indicator, index) => {
     const hasValidData = datas.some(series => Number(series.values[index]) !== 0)
     if (hasValidData) {
@@ -62,25 +62,24 @@ const buildSeries = (indicators: string[], datas: any[]) => {
     }
   })
 
-  // 如果没有有效指标，返回空数组
   if (validIndicatorIndexes.length === 0) {
     return {series: [], indicators: [], legendData: [], colorArray: []}
   }
 
-  // 基于有效指标索引，重新构建indicators和数据
   const filteredIndicators = validIndicatorIndexes.map(index => indicators[index])
   const filteredDatas = datas.map((series, idx) => ({
     name: series.name,
     values: validIndicatorIndexes.map(index => series.values[index]),
-    color: props.defaultColor[idx % props.defaultColor.length] // 自动分配颜色
+    color: props.defaultColor[idx % props.defaultColor.length]
   }))
 
-  // 计算最大值
   const allValues = filteredDatas.flatMap(d => d.values)
-  const absoluteMax = Math.max(...allValues)
+  const absoluteMax = allValues.length > 0 ? Math.max(...allValues) : 0
 
-  let max: number
-  if (absoluteMax < 10) {
+  let max
+  if (absoluteMax === 0) {
+    max = 100
+  } else if (absoluteMax < 10) {
     max = Math.ceil(absoluteMax) + 1
   } else if (absoluteMax < 100) {
     max = Math.ceil(absoluteMax / 10) * 10
@@ -90,15 +89,14 @@ const buildSeries = (indicators: string[], datas: any[]) => {
     max = Math.ceil(absoluteMax / 100) * 100
   }
 
-  // 确保最大值有缓冲区
+  // 确保 max 留有缓冲区
   if (max <= absoluteMax) {
-    max = absoluteMax + Math.max(1, Math.ceil(absoluteMax * 0.1))
+    max = absoluteMax + Math.max(1, Math.ceil(absoluteMax * 0.1));
   }
 
-  // 构建指标对象
+
   const indicatorObjects = filteredIndicators.map(name => ({name, max}))
 
-  // 动态生成 series 数据
   const seriesData = filteredDatas
       .filter(item => !allValuesAreZero(item.values))
       .map(item => ({
@@ -119,13 +117,9 @@ const buildSeries = (indicators: string[], datas: any[]) => {
         }
       }))
 
-  // 动态生成图例数据和颜色数组
-  const legendData = filteredDatas
-      .filter(item => !allValuesAreZero(item.values))
-      .map(item => item.name)
-  const colorArray = filteredDatas
-      .filter(item => !allValuesAreZero(item.values))
-      .map(item => item.color)
+  const finalDatas = filteredDatas.filter(item => !allValuesAreZero(item.values))
+  const legendData = finalDatas.map(item => item.name)
+  const colorArray = finalDatas.map(item => item.color)
 
   return {
     series: seriesData,
@@ -137,17 +131,18 @@ const buildSeries = (indicators: string[], datas: any[]) => {
 
 // 初始化图表
 const initChart = () => {
-  if (!props.chartData || !props.chartData.indicators || !props.chartData.datas) return
+  if (!props.chartData || !props.chartData.indicators || !props.chartData.datas || !chartRef.value) return
 
   if (chart.value) {
     chart.value.dispose()
     chart.value = null
   }
 
-  chart.value = echarts.init(chartRef.value!)
+  chart.value = echarts.init(chartRef.value)
 
   const {indicators, datas} = props.chartData
   const buildResult = buildSeries(indicators, datas)
+  currentBuildResult.value = buildResult // 存储结果供 tooltip 使用
 
   const option = {
     title: {
@@ -163,14 +158,26 @@ const initChart = () => {
       textStyle: {
         color: 'rgba(255, 255, 255, 1)',
       },
-      formatter: (params: any) => {
-        const seriesName = params.seriesName
-        const value = params.value
-        let text = `<strong>${seriesName}</strong><br/>`
-        value.forEach((v: number, i: number) => {
-          if (v !== 0 && buildResult.indicators[i]) {
-            const name = buildResult.indicators[i].name
-            text += `${name}: ${v}<br/>`
+      // 核心优化：使用 params.name 作为系列名称
+      formatter: (params) => {
+        const result = currentBuildResult.value
+        if (!result) return ''
+
+        // 🚨 修正点：使用 params.name (数据项的 name) 作为系列名称，
+        // 在雷达图 trigger: 'item' 下，params.name 是 seriesData 内部的 name 属性。
+        const seriesName = params.name
+        const values = params.value
+
+        // 确保颜色图标正确显示
+        const marker = `<span style="display:inline-block;margin-right:4px;border-radius:10px;width:10px;height:10px;background-color:${params.color};"></span>`
+
+        let text = `<strong style="font-size: 16px;">${marker}${seriesName}</strong><br/>`
+
+        values.forEach((v, i) => {
+          const indicator = result.indicators[i]
+          if (indicator && v !== 0) {
+            // 显示指标名称和对应的值
+            text += `${indicator.name}: ${v}<br/>`
           }
         })
         return text
@@ -190,13 +197,6 @@ const initChart = () => {
         color: '#fff',
       },
     },
-    grid: {
-      top: 53,
-      left: 5,
-      right: 0,
-      bottom: 0,
-      containLabel: true,
-    },
     radar: {
       radius: props.radarRadius,
       center: props.radarCenter,
@@ -204,28 +204,27 @@ const initChart = () => {
         color: '#fff',
         fontSize: 14,
       },
-      splitNumber: 1,
+      splitNumber: 4,
       indicator: buildResult.indicators,
       splitArea: {
         show: true,
         areaStyle: {
-          color: ['rgba(255, 255, 255, 0.1)', 'rgba(255, 255, 255, 0.2)'],
+          color: ['rgba(255, 255, 255, 0.05)', 'rgba(255, 255, 255, 0.1)'],
         },
       },
       axisLine: {
         lineStyle: {
           color: '#ffffff',
-          opacity: 0.1,
+          opacity: 0.2,
         },
       },
       splitLine: {
         lineStyle: {
           color: '#fff',
           opacity: 0.4,
-          width: 3,
+          width: 1,
           shadowColor: '#0496FF',
-          shadowBlur: 10,
-          shadowOffsetY: 15,
+          shadowBlur: 5,
         },
       },
     },
@@ -233,7 +232,17 @@ const initChart = () => {
       {
         type: 'radar',
         symbolSize: 8,
-        data: buildResult.series
+        data: buildResult.series,
+        // 额外的配置，可能有助于 tooltip 正确识别 name
+        name: '雷达系列',
+        emphasis: {
+          lineStyle: {
+            width: 4
+          }
+        },
+        label: {
+          show: false
+        }
       },
     ],
   }
@@ -241,14 +250,14 @@ const initChart = () => {
   chart.value.setOption(option, true)
 }
 
-// 自适应窗口大小
+// 统一的自适应处理函数
 const handleResize = () => chart.value?.resize()
-let resizeObserver: ResizeObserver | null = null
 
+// 观察容器大小变化
 const observeResize = () => {
   if (!chartRef.value) return
   resizeObserver = new ResizeObserver(() => {
-    chart.value?.resize()
+    requestAnimationFrame(handleResize)
   })
   resizeObserver.observe(chartRef.value)
 }
@@ -256,20 +265,19 @@ const observeResize = () => {
 onMounted(() => {
   nextTick(() => {
     initChart()
-    window.addEventListener('resize', handleResize)
+    observeResize()
   })
-  observeResize()
 })
 
 onBeforeUnmount(() => {
   chart.value?.dispose()
-  window.removeEventListener('resize', handleResize)
   if (resizeObserver && chartRef.value) {
     resizeObserver.unobserve(chartRef.value)
+    resizeObserver = null
   }
 })
 
-watch(() => props.chartData, () => initChart(), {deep: true})
+watch(() => props.chartData, () => nextTick(initChart), {deep: true})
 </script>
 
 <style scoped>
